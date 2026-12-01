@@ -6,7 +6,13 @@ from database import create_tables, get_connection
 from borrowing import (
     borrow_book,
     get_student_borrowings,
-    return_book
+    return_book,
+    reserve_book,
+    get_student_reservations,
+    cancel_reservation,
+    borrow_reserved_book,
+    get_all_reservations,
+    process_reservation_expiries
 )
 from recommendation import recommend_books, find_alternatives
 from auth import (
@@ -33,7 +39,6 @@ st.set_page_config(
 # ======================================
 
 def initialize_database():
-
     create_tables()
 
     conn = get_connection()
@@ -44,7 +49,6 @@ def initialize_database():
     ).fetchone()[0]
 
     if book_count == 0:
-
         books = [
             (
                 "Artificial Intelligence: A Modern Approach",
@@ -84,7 +88,6 @@ def initialize_database():
         ]
 
         for title, author, topics, level, copies in books:
-
             cursor.execute("""
                 INSERT INTO books (title, author, topics, level)
                 VALUES (?, ?, ?, ?)
@@ -93,7 +96,6 @@ def initialize_database():
             book_id = cursor.lastrowid
 
             for _ in range(copies):
-
                 cursor.execute("""
                     INSERT INTO book_copies (book_id, status)
                     VALUES (?, 'Available')
@@ -101,6 +103,8 @@ def initialize_database():
 
     conn.commit()
     conn.close()
+
+    process_reservation_expiries()
 
 
 initialize_database()
@@ -126,7 +130,6 @@ if "book_search_query" not in st.session_state:
 # ======================================
 
 def render_html(content):
-
     st.html(textwrap.dedent(content).strip())
 
 
@@ -136,7 +139,6 @@ def render_html(content):
 
 st.markdown("""
 <style>
-
 .stApp {
     background-color: #0B1220;
     color: #F8FAFC;
@@ -277,7 +279,6 @@ div[data-testid="stAlert"] * {
 hr {
     border-color: #24344B;
 }
-
 </style>
 """, unsafe_allow_html=True)
 
@@ -287,34 +288,23 @@ hr {
 # ======================================
 
 def generate_study_plan(topics, days):
-
     topic_list = [
-        t.strip()
-        for t in topics.split(",")
-        if t.strip()
+        t.strip() for t in topics.split(",") if t.strip()
     ]
 
     plan = []
-
     base = len(topic_list) // days
     extra = len(topic_list) % days
-
     index = 0
 
     for day in range(1, days + 1):
-
         count = base + (1 if day <= extra else 0)
-
         daily_topics = topic_list[index:index + count]
-
         index += count
 
         if daily_topics:
-
             task = "Understand concepts and study examples"
-
         else:
-
             daily_topics = ["Revision and practice"]
             task = "Revise previous topics and solve questions"
 
@@ -328,11 +318,10 @@ def generate_study_plan(topics, days):
 
 
 # ======================================
-# BRAND HEADER
+# COMMON HELPERS
 # ======================================
 
 def show_brand():
-
     render_html("""
     <div class="brand">
         🌐 StudySphere <span>AI</span>
@@ -340,67 +329,79 @@ def show_brand():
     """)
 
 
+def logout_button(key):
+    if st.button("Logout", key=key):
+        st.session_state.user = None
+        st.session_state.book_results = None
+        st.rerun()
+
+
+def get_book_id(title):
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(
+        "SELECT book_id FROM books WHERE title = ?",
+        (title,)
+    )
+
+    result = cursor.fetchone()
+    conn.close()
+
+    return result[0] if result else None
+
+
+def get_queue_count(book_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT COUNT(*)
+        FROM reservations
+        WHERE book_id = ? AND status = 'Waiting'
+    """, (book_id,))
+
+    count = cursor.fetchone()[0]
+    conn.close()
+
+    return count
+
+
 # ======================================
 # LOGIN AND REGISTRATION
 # ======================================
 
 def show_authentication():
-
     left, right = st.columns([1.1, 1], gap="large")
 
     with left:
-
         render_html("""
         <div class="hero">
-
-            <div class="hero-tag">
-                SMART ACADEMIC LIBRARY
-            </div>
-
+            <div class="hero-tag">SMART ACADEMIC LIBRARY</div>
             <br><br>
-
             <div class="hero-title">
                 Discover knowledge.<br>
                 Explore resources.<br>
                 <span>Learn smarter.</span>
             </div>
-
             <br>
-
             <p class="muted">
                 StudySphere AI brings your academic library
                 into one intelligent platform. Discover books,
                 explore subjects and access learning resources.
             </p>
-
             <br>
-
             <h3>📚 Explore academic resources</h3>
-
-            <p class="muted">
-                Find books and learning materials based on
-                your subjects and interests.
-            </p>
-
+            <p class="muted">Find books based on your subjects and interests.</p>
             <h3>🤖 Intelligent recommendations</h3>
-
-            <p class="muted">
-                Discover relevant books using topic matching.
-            </p>
-
+            <p class="muted">Discover relevant books using topic matching.</p>
             <h3>🎓 Student-focused experience</h3>
-
-            <p class="muted">
-                Access your personal library and study planning tools.
-            </p>
-
+            <p class="muted">Access your personal library and study planning tools.</p>
         </div>
         """)
 
     with right:
-
         st.markdown("<br><br>", unsafe_allow_html=True)
-
         st.markdown("## Welcome to StudySphere AI")
 
         page = st.radio(
@@ -411,23 +412,11 @@ def show_authentication():
         )
 
         if page == "Login":
-
             st.subheader("Sign in")
 
-            st.caption("Access your academic library account.")
-
             with st.form("login_form"):
-
-                email = st.text_input(
-                    "Email address",
-                    placeholder="Enter your email"
-                )
-
-                password = st.text_input(
-                    "Password",
-                    type="password",
-                    placeholder="Enter your password"
-                )
+                email = st.text_input("Email address")
+                password = st.text_input("Password", type="password")
 
                 login_button = st.form_submit_button(
                     "Sign In",
@@ -435,65 +424,34 @@ def show_authentication():
                 )
 
                 if login_button:
-
                     if not email.strip() or not password:
-
                         st.error("Please enter your email and password.")
-
                     else:
-
                         user = authenticate_user(
                             email.strip().lower(),
                             password
                         )
 
                         if user:
-
                             st.session_state.user = user
                             st.rerun()
-
                         else:
-
                             st.error("Invalid email or password.")
 
             if st.button("Forgot Password?"):
-
-                st.info(
-                    "Secure password reset functionality "
-                    "will be added in the next development stage."
-                )
+                st.info("Password reset functionality will be added later.")
 
         else:
-
             st.subheader("Create your student account")
 
-            st.caption(
-                "Students can register themselves. "
-                "Staff accounts are created by administrators."
-            )
-
             with st.form("register_form"):
-
                 full_name = st.text_input("Full name")
-
-                email = st.text_input(
-                    "Email address",
-                    placeholder="example@email.com"
-                )
-
-                department = st.text_input(
-                    "Department",
-                    placeholder="Example: CSE"
-                )
+                email = st.text_input("Email address")
+                department = st.text_input("Department")
 
                 academic_year = st.selectbox(
                     "Academic year",
-                    [
-                        "1st Year",
-                        "2nd Year",
-                        "3rd Year",
-                        "4th Year"
-                    ]
+                    ["1st Year", "2nd Year", "3rd Year", "4th Year"]
                 )
 
                 password = st.text_input(
@@ -512,7 +470,6 @@ def show_authentication():
                 )
 
                 if register_button:
-
                     if not all([
                         full_name.strip(),
                         email.strip(),
@@ -520,25 +477,14 @@ def show_authentication():
                         password,
                         confirm_password
                     ]):
-
                         st.error("Please fill in all fields.")
-
                     elif "@" not in email or "." not in email:
-
                         st.error("Please enter a valid email address.")
-
                     elif len(password) < 8:
-
-                        st.error(
-                            "Password must contain at least 8 characters."
-                        )
-
+                        st.error("Password must contain at least 8 characters.")
                     elif password != confirm_password:
-
                         st.error("Passwords do not match.")
-
                     else:
-
                         success, message = register_student(
                             full_name.strip(),
                             email.strip().lower(),
@@ -548,16 +494,9 @@ def show_authentication():
                         )
 
                         if success:
-
                             st.success(message)
-
-                            st.info(
-                                "Your account is ready. "
-                                "Please switch to Login."
-                            )
-
+                            st.info("Please switch to Login.")
                         else:
-
                             st.error(message)
 
 
@@ -566,26 +505,11 @@ def show_authentication():
 # ======================================
 
 def student_dashboard(user):
-
-    left_space, logout_col = st.columns([8, 1])
-
-    with logout_col:
-
-        if st.button(
-            "Logout",
-            key="top_logout",
-            use_container_width=True
-        ):
-
-            st.session_state.user = None
-            st.rerun()
-
     show_brand()
+    logout_button("top_logout")
 
     st.divider()
-
     st.title(f"Welcome, {user['full_name']} 👋")
-
     st.caption("Your academic library and learning resources.")
 
     menu = st.radio(
@@ -602,70 +526,33 @@ def student_dashboard(user):
 
     st.divider()
 
-    # ----------------------------------
-    # DASHBOARD HOME
-    # ----------------------------------
-
     if menu == "Dashboard":
-
         st.subheader("Your Student Dashboard")
 
         col1, col2, col3 = st.columns(3)
-
         col1.metric("Account Type", "Student")
-
-        col2.metric(
-            "Department",
-            user["department"] or "Not set"
-        )
-
-        col3.metric(
-            "Academic Year",
-            user["academic_year"] or "Not set"
-        )
+        col2.metric("Department", user["department"] or "Not set")
+        col3.metric("Academic Year", user["academic_year"] or "Not set")
 
         st.markdown("### Explore your academic library")
-
         st.write(
             "Search academic books, discover resources "
             "and find materials relevant to your subjects."
         )
 
         st.info(
-            "Use the Explore Books section to discover "
-            "books from the current catalogue."
+            "Explore Books to borrow available books or join "
+            "the reservation queue when copies are unavailable."
         )
-
-        st.markdown("### Quick access")
-
-        col1, col2 = st.columns(2)
-
-        with col1:
-
-            st.markdown("#### 📚 Explore Books")
-
-            st.write("Find books and check their availability.")
-
-        with col2:
-
-            st.markdown("#### 🤖 AI Study Planner")
-
-            st.write("Create a personalized study schedule.")
 
     # ----------------------------------
     # EXPLORE BOOKS
     # ----------------------------------
 
     elif menu == "Explore Books":
-
         st.subheader("Explore Academic Resources")
 
-        st.write(
-            "Enter a subject or topics to find matching books."
-        )
-
         with st.form("book_search_form"):
-
             search = st.text_input(
                 "Search books by subject or topic",
                 placeholder="Machine Learning, Python, Algorithms"
@@ -677,17 +564,11 @@ def student_dashboard(user):
             )
 
         if search_button:
-
             if not search.strip():
-
                 st.warning("Please enter a topic.")
-
                 st.session_state.book_results = None
-
             else:
-
                 st.session_state.book_search_query = search.strip()
-
                 st.session_state.book_results = recommend_books(
                     search.strip()
                 )
@@ -695,310 +576,263 @@ def student_dashboard(user):
         results = st.session_state.book_results
 
         if results is not None:
-
             if results:
-
-                st.success(
-                    f"Found {len(results)} matching resources."
-                )
+                st.success(f"Found {len(results)} matching resources.")
 
                 alternatives_dict = {}
 
                 for book in results:
-
                     if book["available"] == 0:
-
                         alternatives = find_alternatives(
                             st.session_state.book_search_query,
                             book["title"]
                         )
 
                         for alt in alternatives:
-
                             alternatives_dict[alt["title"]] = alt
 
                 alternative_titles = set(alternatives_dict.keys())
 
                 for book in results:
-
                     if book["title"] in alternative_titles:
                         continue
 
                     with st.container(border=True):
-
                         st.markdown(f"### 📘 {book['title']}")
-
                         st.write("Author:", book["author"])
 
                         st.progress(
                             min(100, int(book["score"])) / 100
                         )
 
-                        st.write(
-                            f"Topic match: {book['score']}%"
-                        )
-
+                        st.write(f"Topic match: {book['score']}%")
                         st.write(
                             "Matched topics:",
                             ", ".join(book["matched"])
                         )
-
                         st.write(
                             f"Available copies: {book['available']}"
                         )
+                        st.write(f"Difficulty: {book['level']}")
 
-                        st.write(
-                            f"Difficulty: {book['level']}"
-                        )
+                        book_id = get_book_id(book["title"])
 
                         if book["available"] > 0:
-
                             if st.button(
                                 "📚 Borrow Book",
-                                key=f"borrow_{book['title']}"
+                                key=f"borrow_{book_id}"
                             ):
-
                                 if not user["student_id"]:
-
-                                    st.error(
-                                        "Your account is not linked "
-                                        "to a student record."
-                                    )
-
+                                    st.error("Your account has no student record.")
                                 else:
-
-                                    conn = get_connection()
-                                    cursor = conn.cursor()
-
-                                    cursor.execute(
-                                        """
-                                        SELECT book_id
-                                        FROM books
-                                        WHERE title = ?
-                                        """,
-                                        (book["title"],)
+                                    success, message = borrow_book(
+                                        user["student_id"],
+                                        book_id
                                     )
 
-                                    book_record = cursor.fetchone()
-
-                                    conn.close()
-
-                                    if book_record:
-
-                                        success, message = borrow_book(
-                                            user["student_id"],
-                                            book_record[0]
-                                        )
-
-                                        if success:
-
-                                            st.success(message)
-
-                                            st.session_state.book_results = (
-                                                recommend_books(
-                                                    st.session_state.book_search_query
-                                                )
+                                    if success:
+                                        st.success(message)
+                                        st.session_state.book_results = (
+                                            recommend_books(
+                                                st.session_state.book_search_query
                                             )
-
-                                            st.rerun()
-
-                                        else:
-
-                                            st.warning(message)
-
-                                    else:
-
-                                        st.error(
-                                            "Book not found in the catalogue."
                                         )
+                                        st.rerun()
+                                    else:
+                                        st.warning(message)
 
                         else:
+                            st.warning("All copies are currently borrowed.")
 
-                            st.warning(
-                                "This book is currently unavailable."
-                            )
+                            if book_id and user["student_id"]:
+                                waiting = get_queue_count(book_id)
+                                st.caption(
+                                    f"Students currently waiting: {waiting}"
+                                )
+
+                                if st.button(
+                                    "⏳ Reserve This Book",
+                                    key=f"reserve_{book_id}"
+                                ):
+                                    success, message = reserve_book(
+                                        user["student_id"],
+                                        book_id
+                                    )
+
+                                    if success:
+                                        st.success(message)
+                                        st.rerun()
+                                    else:
+                                        st.warning(message)
 
                 if alternatives_dict:
-
                     st.markdown("### 📗 Alternative Resources")
 
                     for alt in alternatives_dict.values():
-
                         with st.container(border=True):
-
-                            st.markdown(f"### {alt['title']}")
-
+                            st.markdown(f"#### {alt['title']}")
                             st.write("Author:", alt["author"])
-
-                            st.write(
-                                f"Topic match: {alt['score']}%"
-                            )
-
+                            st.write(f"Topic match: {alt['score']}%")
                             st.write(
                                 "Matched topics:",
                                 ", ".join(alt["matched"])
                             )
-
                             st.write(
                                 f"Available copies: {alt['available']}"
                             )
 
             else:
-
-                st.info(
-                    "No matching books found in the catalogue."
-                )
+                st.info("No matching books found in the catalogue.")
 
     # ----------------------------------
     # MY LIBRARY
     # ----------------------------------
 
     elif menu == "My Library":
-
         st.subheader("My Library")
 
-        st.write(
-            "View your borrowing history and current book records."
-        )
+        student_id = user["student_id"]
 
-        if not user["student_id"]:
-
-            st.warning(
-                "Your account is not linked to a student record."
-            )
-
+        if not student_id:
+            st.warning("Your account is not linked to a student record.")
         else:
-
-            records = get_student_borrowings(user["student_id"])
+            records = get_student_borrowings(student_id)
 
             borrowed_records = [
-                record for record in records
-                if record[5] == "Borrowed"
+                record for record in records if record[5] == "Borrowed"
             ]
 
             returned_records = [
-                record for record in records
-                if record[5] == "Returned"
+                record for record in records if record[5] == "Returned"
             ]
 
             col1, col2 = st.columns(2)
-
-            col1.metric(
-                "Currently Borrowed",
-                len(borrowed_records)
-            )
-
-            col2.metric(
-                "Returned Books",
-                len(returned_records)
-            )
-
-            # CURRENTLY BORROWED BOOKS
+            col1.metric("Currently Borrowed", len(borrowed_records))
+            col2.metric("Returned Books", len(returned_records))
 
             st.markdown("### 📖 Currently Borrowed Books")
 
             if borrowed_records:
-
                 for record in borrowed_records:
-
-                    borrowing_id = record[0]
-                    title = record[1]
-                    author = record[2]
-                    borrow_date = record[3]
-                    due_date = record[4]
+                    borrowing_id, title, author, borrow_date, due_date, status = record
 
                     with st.container(border=True):
-
                         st.markdown(f"#### 📘 {title}")
-
                         st.write("Author:", author)
-
                         st.write("Borrowed on:", borrow_date)
-
                         st.write("Due date:", due_date)
-
-                        st.caption(
-                            f"Borrowing ID: {borrowing_id}"
-                        )
 
                         if st.button(
                             "↩️ Return Book",
                             key=f"return_{borrowing_id}",
                             use_container_width=True
                         ):
-
-                            success = return_book(borrowing_id)
-
-                            if success:
-
+                            if return_book(borrowing_id):
                                 st.success(
                                     f"'{title}' returned successfully!"
                                 )
-
                                 st.rerun()
-
                             else:
-
-                                st.error(
-                                    "Unable to return this book. "
-                                    "Please try again."
-                                )
+                                st.error("Unable to return this book.")
 
             else:
-
-                st.info(
-                    "You have no currently borrowed books."
-                )
-
-            # BORROWING HISTORY
+                st.info("You have no currently borrowed books.")
 
             st.markdown("### 📚 Borrowing History")
 
             if returned_records:
-
                 for record in returned_records:
+                    with st.container(border=True):
+                        st.markdown(f"#### 📘 {record[1]}")
+                        st.write("Author:", record[2])
+                        st.write("Borrowed on:", record[3])
+                        st.write("Due date:", record[4])
+                        st.write("Status:", record[5])
+            elif not records:
+                st.info("Your borrowing history will appear here.")
+
+            # RESERVATION SECTION
+
+            st.markdown("### ⏳ My Reservations")
+
+            reservations = get_student_reservations(student_id)
+
+            if reservations:
+                for reservation in reservations:
+                    (
+                        reservation_id,
+                        title,
+                        author,
+                        queue_time,
+                        status,
+                        expiry,
+                        book_id
+                    ) = reservation
 
                     with st.container(border=True):
+                        st.markdown(f"#### 📘 {title}")
+                        st.write("Author:", author)
+                        st.write("Reserved on:", queue_time)
 
-                        st.markdown(f"#### 📘 {record[1]}")
+                        if status == "Ready":
+                            st.success("Your book is ready for collection!")
+                            st.write("Collect before:", expiry)
 
-                        st.write("Author:", record[2])
+                            if st.button(
+                                "📚 Collect Book",
+                                key=f"collect_{reservation_id}"
+                            ):
+                                success, message = borrow_reserved_book(
+                                    student_id,
+                                    reservation_id
+                                )
 
-                        st.write("Borrowed on:", record[3])
+                                if success:
+                                    st.success(message)
+                                    st.rerun()
+                                else:
+                                    st.error(message)
 
-                        st.write("Due date:", record[4])
+                        elif status == "Waiting":
+                            st.info("You are in the waiting queue.")
 
-                        st.write("Status:", record[5])
+                        elif status == "Expired":
+                            st.warning("Reservation expired.")
 
-            elif not records:
+                        elif status == "Completed":
+                            st.success("Reservation completed.")
 
-                st.info(
-                    "Your borrowing history will appear here."
-                )
+                        elif status == "Cancelled":
+                            st.caption("Reservation cancelled.")
 
-            # RESERVATIONS
+                        if status in ("Waiting", "Ready"):
+                            if st.button(
+                                "Cancel Reservation",
+                                key=f"cancel_{reservation_id}"
+                            ):
+                                success, message = cancel_reservation(
+                                    student_id,
+                                    reservation_id
+                                )
 
-            st.markdown("### ⏳ Reservations")
+                                if success:
+                                    st.success(message)
+                                    st.rerun()
+                                else:
+                                    st.error(message)
 
-            st.info(
-                "Reservation history and queue management "
-                "will be connected in the next development stage."
-            )
+            else:
+                st.info("You have no reservations yet.")
 
     # ----------------------------------
     # AI STUDY PLANNER
     # ----------------------------------
 
     elif menu == "AI Study Planner":
-
         st.subheader("AI Study Planner")
-
-        st.caption(
-            "Create a study schedule whenever you need one."
-        )
+        st.caption("Create a study schedule whenever you need one.")
 
         with st.form("study_form"):
-
             subject = st.text_input(
                 "Subject",
                 placeholder="Example: Machine Learning"
@@ -1022,44 +856,28 @@ def student_dashboard(user):
             )
 
         if submitted:
-
             if not subject.strip() or not topics.strip():
-
-                st.warning(
-                    "Please enter your subject and topics."
-                )
-
+                st.warning("Please enter your subject and topics.")
             else:
-
                 topic_list = [
-                    t.strip()
-                    for t in topics.split(",")
-                    if t.strip()
+                    t.strip() for t in topics.split(",") if t.strip()
                 ]
 
-                plan = generate_study_plan(
-                    topics,
-                    int(days)
-                )
+                plan = generate_study_plan(topics, int(days))
 
                 st.success("Your study plan is ready!")
 
                 c1, c2 = st.columns(2)
-
                 c1.metric("Total Topics", len(topic_list))
-
                 c2.metric("Duration", f"{int(days)} days")
 
                 st.markdown("### Your Daily Roadmap")
 
                 for item in plan:
-
                     with st.container(border=True):
-
                         st.markdown(f"### Day {item['day']}")
 
                         for topic in item["topics"]:
-
                             st.write(f"• {topic}")
 
                         st.caption(item["task"])
@@ -1070,24 +888,86 @@ def student_dashboard(user):
 # ======================================
 
 def librarian_dashboard(user):
-
     show_brand()
+    logout_button("librarian_logout")
 
     st.divider()
-
     st.title("Librarian Dashboard")
-
     st.caption(f"Welcome, {user['full_name']}")
 
-    if st.button("Logout", key="librarian_logout"):
-
-        st.session_state.user = None
-        st.rerun()
-
-    st.info(
-        "Inventory management, book issuing, returns "
-        "and reservation queue management will be added here."
+    menu = st.radio(
+        "Librarian Navigation",
+        ["Reservation Queue", "Inventory Overview"],
+        horizontal=True
     )
+
+    if menu == "Reservation Queue":
+        st.subheader("📚 Reservation Queue")
+
+        process_reservation_expiries()
+        reservations = get_all_reservations()
+
+        if reservations:
+            for item in reservations:
+                (
+                    reservation_id,
+                    student_name,
+                    email,
+                    title,
+                    queue_time,
+                    status,
+                    expiry
+                ) = item
+
+                with st.container(border=True):
+                    st.markdown(f"#### {title}")
+                    st.write("Student:", student_name)
+                    st.write("Email:", email)
+                    st.write("Reservation ID:", reservation_id)
+                    st.write("Requested:", queue_time)
+                    st.write("Status:", status)
+
+                    if status == "Ready":
+                        st.success(f"Collection deadline: {expiry}")
+                    elif status == "Waiting":
+                        st.info("Waiting for a returned copy.")
+                    elif status == "Expired":
+                        st.warning("Reservation expired.")
+        else:
+            st.info("No reservations have been made yet.")
+
+        if st.button("Refresh Reservation Queue"):
+            st.rerun()
+
+    else:
+        st.subheader("Inventory Overview")
+
+        conn = get_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            SELECT
+                b.title,
+                COUNT(c.copy_id),
+                SUM(CASE WHEN c.status = 'Available' THEN 1 ELSE 0 END),
+                SUM(CASE WHEN c.status = 'Borrowed' THEN 1 ELSE 0 END),
+                SUM(CASE WHEN c.status = 'Reserved' THEN 1 ELSE 0 END)
+            FROM books b
+            LEFT JOIN book_copies c ON b.book_id = c.book_id
+            GROUP BY b.book_id
+            ORDER BY b.title
+        """)
+
+        inventory = cursor.fetchall()
+        conn.close()
+
+        for item in inventory:
+            with st.container(border=True):
+                st.markdown(f"#### {item[0]}")
+                st.write("Total copies:", item[1])
+                st.write("Available:", item[2] or 0)
+                st.write("Borrowed:", item[3] or 0)
+                st.write("Reserved:", item[4] or 0)
 
 
 # ======================================
@@ -1095,24 +975,17 @@ def librarian_dashboard(user):
 # ======================================
 
 def admin_dashboard(user):
-
     show_brand()
+    logout_button("admin_logout")
 
     st.divider()
-
     st.title("Administrator Dashboard")
-
     st.caption(f"Welcome, {user['full_name']}")
-
-    if st.button("Logout", key="admin_logout"):
-
-        st.session_state.user = None
-        st.rerun()
 
     st.info(
         "User management, librarian creation, "
         "inventory reports and system settings "
-        "will be added here."
+        "will be added in a later development stage."
     )
 
 
@@ -1121,27 +994,21 @@ def admin_dashboard(user):
 # ======================================
 
 if st.session_state.user is None:
-
     show_authentication()
 
 else:
-
     user = st.session_state.user
 
     if user["role"] == "student":
-
         student_dashboard(user)
 
     elif user["role"] == "librarian":
-
         librarian_dashboard(user)
 
     elif user["role"] == "admin":
-
         admin_dashboard(user)
 
     else:
-
         st.error("Unknown user role.")
 
 
