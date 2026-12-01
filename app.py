@@ -1,0 +1,1062 @@
+
+import streamlit as st
+import textwrap
+
+from database import create_tables, get_connection
+from borrowing import borrow_book, get_student_borrowings
+from recommendation import recommend_books, find_alternatives
+from auth import (
+    create_users_table,
+    register_student,
+    authenticate_user
+)
+
+
+# ======================================
+# PAGE CONFIGURATION
+# ======================================
+
+st.set_page_config(
+    page_title="StudySphere AI",
+    page_icon="📘",
+    layout="wide",
+    initial_sidebar_state="collapsed"
+)
+
+
+# ======================================
+# DATABASE INITIALIZATION
+# ======================================
+
+create_tables()
+create_users_table()
+
+
+# ======================================
+# SESSION STATE
+# ======================================
+
+if "user" not in st.session_state:
+    st.session_state.user = None
+
+if "book_results" not in st.session_state:
+    st.session_state.book_results = None
+
+if "book_search_query" not in st.session_state:
+    st.session_state.book_search_query = ""
+
+
+# ======================================
+# HTML HELPER
+# ======================================
+
+def render_html(content):
+    st.html(textwrap.dedent(content).strip())
+
+
+# ======================================
+# CUSTOM CSS
+# ======================================
+
+st.markdown("""
+<style>
+
+.stApp {
+    background-color: #0B1220;
+    color: #F8FAFC;
+}
+
+header[data-testid="stHeader"] {
+    background-color: #0B1220;
+}
+
+#MainMenu, footer {
+    visibility: hidden;
+}
+
+.main .block-container {
+    max-width: 1250px;
+    padding: 2rem 2rem 3rem 2rem;
+}
+
+h1, h2, h3, p, label {
+    color: #F8FAFC;
+}
+
+.brand {
+    font-size: 25px;
+    font-weight: 800;
+    color: white;
+}
+
+.brand span {
+    color: #28B9EF;
+}
+
+.hero {
+    padding: 35px 10px;
+}
+
+.hero-tag {
+    color: #38BDF8;
+    background: #101E32;
+    border: 1px solid #1E4565;
+    border-radius: 20px;
+    padding: 7px 14px;
+    display: inline-block;
+    font-size: 12px;
+}
+
+.hero-title {
+    font-size: 42px;
+    font-weight: 800;
+    line-height: 1.2;
+    color: white;
+}
+
+.hero-title span {
+    color: #28B9EF;
+}
+
+.muted {
+    color: #94A3B8;
+}
+
+div[data-testid="stForm"] {
+    background: #111D31;
+    border: 1px solid #263B56;
+    border-radius: 14px;
+    padding: 25px;
+}
+
+.stTextInput label,
+.stTextArea label,
+.stSelectbox label,
+.stNumberInput label {
+    color: #DCE7F5 !important;
+}
+
+.stTextInput input,
+.stTextArea textarea,
+.stNumberInput input {
+    background: #0B1424 !important;
+    color: white !important;
+    border: 1px solid #293B55 !important;
+    border-radius: 7px !important;
+}
+
+div[data-testid="stSelectbox"] div[data-baseweb="select"] {
+    background: #0B1424 !important;
+    color: white !important;
+}
+
+div.stButton > button,
+div[data-testid="stFormSubmitButton"] button {
+    background: #29B9ED !important;
+    color: #07111F !important;
+    border: none !important;
+    border-radius: 8px !important;
+    min-height: 42px;
+    font-weight: 700 !important;
+}
+
+div.stButton > button:hover,
+div[data-testid="stFormSubmitButton"] button:hover {
+    background: #60D0F7 !important;
+}
+
+div[data-testid="stMetric"] {
+    background: #111D31;
+    border: 1px solid #263B56;
+    border-radius: 12px;
+    padding: 18px;
+}
+
+div[data-testid="stMetric"] label {
+    color: #94A3B8 !important;
+}
+
+div[data-testid="stMetricValue"] {
+    color: #38BDF8 !important;
+}
+
+div[data-testid="stAlert"] {
+    background: #142238 !important;
+    border: 1px solid #28B9EF !important;
+    border-radius: 10px !important;
+}
+
+div[data-testid="stAlert"] * {
+    color: #FFFFFF !important;
+    background: transparent !important;
+}
+
+.footer {
+    text-align: center;
+    color: #94A3B8;
+    padding: 35px 0;
+    font-size: 12px;
+}
+
+hr {
+    border-color: #24344B;
+}
+
+</style>
+""", unsafe_allow_html=True)
+
+
+# ======================================
+# STUDY PLAN GENERATOR
+# ======================================
+
+def generate_study_plan(topics, days):
+
+    topic_list = [
+        t.strip()
+        for t in topics.split(",")
+        if t.strip()
+    ]
+
+    plan = []
+
+    base = len(topic_list) // days
+    extra = len(topic_list) % days
+
+    index = 0
+
+    for day in range(1, days + 1):
+
+        count = base + (1 if day <= extra else 0)
+
+        daily_topics = topic_list[index:index + count]
+
+        index += count
+
+        if daily_topics:
+            task = "Understand concepts and study examples"
+        else:
+            daily_topics = ["Revision and practice"]
+            task = "Revise previous topics and solve questions"
+
+        plan.append({
+            "day": day,
+            "topics": daily_topics,
+            "task": task
+        })
+
+    return plan
+
+
+# ======================================
+# BRAND HEADER
+# ======================================
+
+def show_brand():
+
+    render_html("""
+    <div class="brand">
+        🌐 StudySphere <span>AI</span>
+    </div>
+    """)
+
+
+# ======================================
+# LOGIN AND REGISTRATION
+# ======================================
+
+def show_authentication():
+
+    left, right = st.columns([1.1, 1], gap="large")
+
+    with left:
+
+        render_html("""
+        <div class="hero">
+
+            <div class="hero-tag">
+                SMART ACADEMIC LIBRARY
+            </div>
+
+            <br><br>
+
+            <div class="hero-title">
+                Discover knowledge.<br>
+                Explore resources.<br>
+                <span>Learn smarter.</span>
+            </div>
+
+            <br>
+
+            <p class="muted">
+                StudySphere AI brings your academic library
+                into one intelligent platform. Discover books,
+                explore subjects and access learning resources.
+            </p>
+
+            <br>
+
+            <h3>📚 Explore academic resources</h3>
+
+            <p class="muted">
+                Find books and learning materials based on
+                your subjects and interests.
+            </p>
+
+            <h3>🤖 Intelligent recommendations</h3>
+
+            <p class="muted">
+                Discover relevant books using topic matching.
+            </p>
+
+            <h3>🎓 Student-focused experience</h3>
+
+            <p class="muted">
+                Access your personal library and study planning tools.
+            </p>
+
+        </div>
+        """)
+
+    with right:
+
+        st.markdown("<br><br>", unsafe_allow_html=True)
+
+        st.markdown("## Welcome to StudySphere AI")
+
+        page = st.radio(
+            "Choose an option",
+            ["Login", "Register"],
+            horizontal=True,
+            key="authentication_page"
+        )
+
+        # LOGIN
+
+        if page == "Login":
+
+            st.subheader("Sign in")
+
+            st.caption("Access your academic library account.")
+
+            with st.form("login_form"):
+
+                email = st.text_input(
+                    "Email address",
+                    placeholder="Enter your email"
+                )
+
+                password = st.text_input(
+                    "Password",
+                    type="password",
+                    placeholder="Enter your password"
+                )
+
+                login_button = st.form_submit_button(
+                    "Sign In",
+                    use_container_width=True
+                )
+
+                if login_button:
+
+                    if not email.strip() or not password:
+
+                        st.error("Please enter your email and password.")
+
+                    else:
+
+                        user = authenticate_user(
+                            email.strip().lower(),
+                            password
+                        )
+
+                        if user:
+
+                            st.session_state.user = user
+                            st.rerun()
+
+                        else:
+
+                            st.error("Invalid email or password.")
+
+            if st.button("Forgot Password?"):
+
+                st.info(
+                    "Secure password reset functionality "
+                    "will be added in the next development stage."
+                )
+
+        # REGISTRATION
+
+        else:
+
+            st.subheader("Create your student account")
+
+            st.caption(
+                "Students can register themselves. "
+                "Staff accounts are created by administrators."
+            )
+
+            with st.form("register_form"):
+
+                full_name = st.text_input("Full name")
+
+                email = st.text_input(
+                    "Email address",
+                    placeholder="example@email.com"
+                )
+
+                department = st.text_input(
+                    "Department",
+                    placeholder="Example: CSE"
+                )
+
+                academic_year = st.selectbox(
+                    "Academic year",
+                    [
+                        "1st Year",
+                        "2nd Year",
+                        "3rd Year",
+                        "4th Year"
+                    ]
+                )
+
+                password = st.text_input(
+                    "Create password",
+                    type="password"
+                )
+
+                confirm_password = st.text_input(
+                    "Confirm password",
+                    type="password"
+                )
+
+                register_button = st.form_submit_button(
+                    "Create Account",
+                    use_container_width=True
+                )
+
+                if register_button:
+
+                    if not all([
+                        full_name.strip(),
+                        email.strip(),
+                        department.strip(),
+                        password,
+                        confirm_password
+                    ]):
+
+                        st.error("Please fill in all fields.")
+
+                    elif "@" not in email or "." not in email:
+
+                        st.error("Please enter a valid email address.")
+
+                    elif len(password) < 8:
+
+                        st.error(
+                            "Password must contain at least 8 characters."
+                        )
+
+                    elif password != confirm_password:
+
+                        st.error("Passwords do not match.")
+
+                    else:
+
+                        success, message = register_student(
+                            full_name.strip(),
+                            email.strip().lower(),
+                            password,
+                            department.strip(),
+                            academic_year
+                        )
+
+                        if success:
+
+                            st.success(message)
+
+                            st.info(
+                                "Your account is ready. "
+                                "Please switch to Login."
+                            )
+
+                        else:
+
+                            st.error(message)
+
+
+# ======================================
+# STUDENT DASHBOARD
+# ======================================
+
+def student_dashboard(user):
+
+    # TOP-RIGHT LOGOUT BUTTON
+
+    left_space, logout_col = st.columns([8, 1])
+
+    with logout_col:
+
+        if st.button(
+            "Logout",
+            key="top_logout",
+            use_container_width=True
+        ):
+
+            st.session_state.user = None
+            st.rerun()
+
+    show_brand()
+
+    st.divider()
+
+    st.title(f"Welcome, {user['full_name']} 👋")
+
+    st.caption("Your academic library and learning resources.")
+
+    menu = st.radio(
+        "Main Navigation",
+        [
+            "Dashboard",
+            "Explore Books",
+            "My Library",
+            "AI Study Planner"
+        ],
+        horizontal=True,
+        key="student_navigation"
+    )
+
+    st.divider()
+
+    # ----------------------------------
+    # DASHBOARD HOME
+    # ----------------------------------
+
+    if menu == "Dashboard":
+
+        st.subheader("Your Student Dashboard")
+
+        col1, col2, col3 = st.columns(3)
+
+        col1.metric("Account Type", "Student")
+
+        col2.metric(
+            "Department",
+            user["department"] or "Not set"
+        )
+
+        col3.metric(
+            "Academic Year",
+            user["academic_year"] or "Not set"
+        )
+
+        st.markdown("### Explore your academic library")
+
+        st.write(
+            "Search academic books, discover resources "
+            "and find materials relevant to your subjects."
+        )
+
+        st.info(
+            "Use the Explore Books section to discover "
+            "books from the current catalogue."
+        )
+
+        st.markdown("### Quick access")
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+
+            st.markdown("#### 📚 Explore Books")
+
+            st.write("Find books and check their availability.")
+
+        with col2:
+
+            st.markdown("#### 🤖 AI Study Planner")
+
+            st.write("Create a personalized study schedule.")
+
+    # ----------------------------------
+    # EXPLORE BOOKS
+    # ----------------------------------
+
+    elif menu == "Explore Books":
+
+        st.subheader("Explore Academic Resources")
+
+        st.write(
+            "Enter a subject or topics to find matching books."
+        )
+
+        with st.form("book_search_form"):
+
+            search = st.text_input(
+                "Search books by subject or topic",
+                placeholder="Machine Learning, Python, Algorithms"
+            )
+
+            search_button = st.form_submit_button(
+                "Find Books",
+                use_container_width=True
+            )
+
+        if search_button:
+
+            if not search.strip():
+
+                st.warning("Please enter a topic.")
+
+                st.session_state.book_results = None
+
+            else:
+
+                st.session_state.book_search_query = search.strip()
+
+                st.session_state.book_results = recommend_books(
+                    search.strip()
+                )
+
+        results = st.session_state.book_results
+
+        if results is not None:
+
+            if results:
+
+                st.success(
+                    f"Found {len(results)} matching resources."
+                )
+
+                alternatives_dict = {}
+
+                # FIND ALTERNATIVES
+
+                for book in results:
+
+                    if book["available"] == 0:
+
+                        alternatives = find_alternatives(
+                            st.session_state.book_search_query,
+                            book["title"]
+                        )
+
+                        for alt in alternatives:
+
+                            alternatives_dict[alt["title"]] = alt
+
+                alternative_titles = set(alternatives_dict.keys())
+
+                # DISPLAY MATCHING BOOKS
+
+                for book in results:
+
+                    if book["title"] in alternative_titles:
+                        continue
+
+                    with st.container(border=True):
+
+                        st.markdown(f"### 📘 {book['title']}")
+
+                        st.write("Author:", book["author"])
+
+                        st.progress(
+                            min(100, int(book["score"])) / 100
+                        )
+
+                        st.write(
+                            f"Topic match: {book['score']}%"
+                        )
+
+                        st.write(
+                            "Matched topics:",
+                            ", ".join(book["matched"])
+                        )
+
+                        st.write(
+                            f"Available copies: {book['available']}"
+                        )
+
+                        st.write(
+                            f"Difficulty: {book['level']}"
+                        )
+
+                        # BORROW BOOK BUTTON
+
+                        if book["available"] > 0:
+
+                            if st.button(
+                                "📚 Borrow Book",
+                                key=f"borrow_{book['title']}"
+                            ):
+
+                                if not user["student_id"]:
+
+                                    st.error(
+                                        "Your account is not linked "
+                                        "to a student record."
+                                    )
+
+                                else:
+
+                                    conn = get_connection()
+                                    cursor = conn.cursor()
+
+                                    cursor.execute(
+                                        """
+                                        SELECT book_id
+                                        FROM books
+                                        WHERE title = ?
+                                        """,
+                                        (book["title"],)
+                                    )
+
+                                    book_record = cursor.fetchone()
+
+                                    conn.close()
+
+                                    if book_record:
+
+                                        success, message = borrow_book(
+                                            user["student_id"],
+                                            book_record[0]
+                                        )
+
+                                        if success:
+
+                                            st.success(message)
+
+                                            st.session_state.book_results = (
+                                                recommend_books(
+                                                    st.session_state.book_search_query
+                                                )
+                                            )
+
+                                            st.rerun()
+
+                                        else:
+
+                                            st.warning(message)
+
+                                    else:
+
+                                        st.error(
+                                            "Book not found in the catalogue."
+                                        )
+
+                        else:
+
+                            st.warning(
+                                "This book is currently unavailable."
+                            )
+
+                # ALTERNATIVE BOOKS
+
+                if alternatives_dict:
+
+                    st.markdown("### 📗 Alternative Resources")
+
+                    for alt in alternatives_dict.values():
+
+                        with st.container(border=True):
+
+                            st.markdown(f"### {alt['title']}")
+
+                            st.write("Author:", alt["author"])
+
+                            st.write(
+                                f"Topic match: {alt['score']}%"
+                            )
+
+                            st.write(
+                                "Matched topics:",
+                                ", ".join(alt["matched"])
+                            )
+
+                            st.write(
+                                f"Available copies: {alt['available']}"
+                            )
+
+            else:
+
+                st.info(
+                    "No matching books found in the catalogue."
+                )
+
+    # ----------------------------------
+    # MY LIBRARY
+    # ----------------------------------
+
+    elif menu == "My Library":
+
+        st.subheader("My Library")
+
+        st.write(
+            "View your borrowing history and current book records."
+        )
+
+        if not user["student_id"]:
+
+            st.warning(
+                "Your account is not linked to a student record."
+            )
+
+        else:
+
+            records = get_student_borrowings(user["student_id"])
+
+            borrowed_records = [
+                record for record in records
+                if record[5] == "Borrowed"
+            ]
+
+            returned_records = [
+                record for record in records
+                if record[5] == "Returned"
+            ]
+
+            col1, col2 = st.columns(2)
+
+            col1.metric(
+                "Currently Borrowed",
+                len(borrowed_records)
+            )
+
+            col2.metric(
+                "Returned Books",
+                len(returned_records)
+            )
+
+            st.markdown("### 📖 Currently Borrowed Books")
+
+            if borrowed_records:
+
+                for record in borrowed_records:
+
+                    borrowing_id = record[0]
+                    title = record[1]
+                    author = record[2]
+                    borrow_date = record[3]
+                    due_date = record[4]
+
+                    with st.container(border=True):
+
+                        st.markdown(f"#### 📘 {title}")
+
+                        st.write("Author:", author)
+
+                        st.write("Borrowed on:", borrow_date)
+
+                        st.write("Due date:", due_date)
+
+                        st.caption(
+                            f"Borrowing ID: {borrowing_id}"
+                        )
+
+            else:
+
+                st.info("You have no currently borrowed books.")
+
+            st.markdown("### 📚 Borrowing History")
+
+            if returned_records:
+
+                for record in returned_records:
+
+                    with st.container(border=True):
+
+                        st.markdown(f"#### {record[1]}")
+
+                        st.write("Author:", record[2])
+
+                        st.write("Borrowed on:", record[3])
+
+                        st.write("Due date:", record[4])
+
+                        st.write("Status:", record[5])
+
+            elif not records:
+
+                st.info(
+                    "Your borrowing history will appear here."
+                )
+
+            st.markdown("### ⏳ Reservations")
+
+            st.info(
+                "Reservation history and queue management "
+                "will be connected in the next development stage."
+            )
+
+    # ----------------------------------
+    # AI STUDY PLANNER
+    # ----------------------------------
+
+    elif menu == "AI Study Planner":
+
+        st.subheader("AI Study Planner")
+
+        st.caption(
+            "Create a study schedule whenever you need one."
+        )
+
+        with st.form("study_form"):
+
+            subject = st.text_input(
+                "Subject",
+                placeholder="Example: Machine Learning"
+            )
+
+            topics = st.text_area(
+                "Topics to study",
+                placeholder="Decision Trees, SVM, Bayesian Learning"
+            )
+
+            days = st.number_input(
+                "Days available",
+                min_value=1,
+                max_value=365,
+                value=14
+            )
+
+            submitted = st.form_submit_button(
+                "Generate Study Plan",
+                use_container_width=True
+            )
+
+        if submitted:
+
+            if not subject.strip() or not topics.strip():
+
+                st.warning(
+                    "Please enter your subject and topics."
+                )
+
+            else:
+
+                topic_list = [
+                    t.strip()
+                    for t in topics.split(",")
+                    if t.strip()
+                ]
+
+                plan = generate_study_plan(
+                    topics,
+                    int(days)
+                )
+
+                st.success("Your study plan is ready!")
+
+                c1, c2 = st.columns(2)
+
+                c1.metric("Total Topics", len(topic_list))
+
+                c2.metric("Duration", f"{int(days)} days")
+
+                st.markdown("### Your Daily Roadmap")
+
+                for item in plan:
+
+                    with st.container(border=True):
+
+                        st.markdown(f"### Day {item['day']}")
+
+                        for topic in item["topics"]:
+
+                            st.write(f"• {topic}")
+
+                        st.caption(item["task"])
+
+
+# ======================================
+# LIBRARIAN DASHBOARD
+# ======================================
+
+def librarian_dashboard(user):
+
+    show_brand()
+
+    st.divider()
+
+    st.title("Librarian Dashboard")
+
+    st.caption(f"Welcome, {user['full_name']}")
+
+    if st.button("Logout", key="librarian_logout"):
+
+        st.session_state.user = None
+        st.rerun()
+
+    st.info(
+        "Inventory management, book issuing, returns "
+        "and reservation queue management will be added here."
+    )
+
+
+# ======================================
+# ADMIN DASHBOARD
+# ======================================
+
+def admin_dashboard(user):
+
+    show_brand()
+
+    st.divider()
+
+    st.title("Administrator Dashboard")
+
+    st.caption(f"Welcome, {user['full_name']}")
+
+    if st.button("Logout", key="admin_logout"):
+
+        st.session_state.user = None
+        st.rerun()
+
+    st.info(
+        "User management, librarian creation, "
+        "inventory reports and system settings "
+        "will be added here."
+    )
+
+
+# ======================================
+# APPLICATION ROUTING
+# ======================================
+
+if st.session_state.user is None:
+
+    show_authentication()
+
+else:
+
+    user = st.session_state.user
+
+    if user["role"] == "student":
+
+        student_dashboard(user)
+
+    elif user["role"] == "librarian":
+
+        librarian_dashboard(user)
+
+    elif user["role"] == "admin":
+
+        admin_dashboard(user)
+
+    else:
+
+        st.error("Unknown user role.")
+
+
+# ======================================
+# FOOTER
+# ======================================
+
+render_html("""
+<div class="footer">
+    StudySphere AI · Intelligent Academic Library Platform
+    <br><br>
+    Discover Knowledge. Learn Smarter.
+</div>
+""")
