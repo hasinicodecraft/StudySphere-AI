@@ -12,6 +12,80 @@ from auth import (
 )
 
 
+def initialize_database():
+    # Create all existing database tables
+    create_tables()
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    # Add sample books only when the catalogue is empty
+    book_count = cursor.execute(
+        "SELECT COUNT(*) FROM books"
+    ).fetchone()[0]
+
+    if book_count == 0:
+
+        books = [
+            (
+                "Artificial Intelligence: A Modern Approach",
+                "Stuart Russell and Peter Norvig",
+                "Search Algorithms, Knowledge Representation, Machine Learning",
+                "Advanced",
+                2
+            ),
+            (
+                "Introduction to Machine Learning",
+                "Ethem Alpaydin",
+                "Machine Learning, KNN, Bayesian Learning",
+                "Intermediate",
+                3
+            ),
+            (
+                "Pattern Recognition and Machine Learning",
+                "Christopher Bishop",
+                "Bayesian Learning, Classification, Probability",
+                "Advanced",
+                1
+            ),
+            (
+                "Python Programming",
+                "John Zelle",
+                "Python, Programming, Basics",
+                "Beginner",
+                4
+            ),
+            (
+                "Data Structures and Algorithms",
+                "Narasimha Karumanchi",
+                "Algorithms, Searching, Sorting, Data Structures",
+                "Intermediate",
+                3
+            )
+        ]
+
+        for title, author, topics, level, copies in books:
+
+            cursor.execute("""
+                INSERT INTO books (title, author, topics, level)
+                VALUES (?, ?, ?, ?)
+            """, (title, author, topics, level))
+
+            book_id = cursor.lastrowid
+
+            for _ in range(copies):
+                cursor.execute("""
+                    INSERT INTO book_copies (book_id, status)
+                    VALUES (?, 'Available')
+                """, (book_id,))
+
+    conn.commit()
+    conn.close()
+
+
+# Initialize database when the app starts
+initialize_database()
+create_users_table()
 # ======================================
 # PAGE CONFIGURATION
 # ======================================
@@ -29,7 +103,7 @@ st.set_page_config(
 # ======================================
 
 create_tables()
-create_users_table()
+
 
 
 # ======================================
