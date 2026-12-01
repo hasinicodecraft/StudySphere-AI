@@ -1,9 +1,8 @@
 
 import streamlit as st
 import textwrap
-
 from database import create_tables, get_connection
-from borrowing import borrow_book, get_student_borrowings
+from borrowing import borrow_book, get_student_borrowings, return_book
 from recommendation import recommend_books, find_alternatives
 from auth import (
     create_users_table,
@@ -904,33 +903,44 @@ def student_dashboard(user):
 
             st.markdown("### 📖 Currently Borrowed Books")
 
-            if borrowed_records:
+          if borrowed_records:
 
-                for record in borrowed_records:
+    for record in borrowed_records:
 
-                    borrowing_id = record[0]
-                    title = record[1]
-                    author = record[2]
-                    borrow_date = record[3]
-                    due_date = record[4]
+        borrowing_id = record[0]
+        title = record[1]
+        author = record[2]
+        borrow_date = record[3]
+        due_date = record[4]
 
-                    with st.container(border=True):
+        with st.container(border=True):
 
-                        st.markdown(f"#### 📘 {title}")
+            st.markdown(f"#### 📘 {title}")
 
-                        st.write("Author:", author)
+            st.write("Author:", author)
+            st.write("Borrowed on:", borrow_date)
+            st.write("Due date:", due_date)
 
-                        st.write("Borrowed on:", borrow_date)
+            st.caption(f"Borrowing ID: {borrowing_id}")
 
-                        st.write("Due date:", due_date)
+            if st.button(
+                "↩️ Return Book",
+                key=f"return_{borrowing_id}",
+                use_container_width=True
+            ):
 
-                        st.caption(
-                            f"Borrowing ID: {borrowing_id}"
-                        )
+                success = return_book(borrowing_id)
+
+                if success:
+                    st.success(f"'{title}' returned successfully!")
+                    st.rerun()
+                else:
+                    st.error("Unable to return this book. Please try again.")
 
             else:
 
-                st.info("You have no currently borrowed books.")
+                 st.info("You have no currently borrowed books.")
+
 
             st.markdown("### 📚 Borrowing History")
 
