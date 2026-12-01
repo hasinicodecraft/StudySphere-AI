@@ -92,3 +92,38 @@ def get_student_borrowings(student_id):
     conn.close()
 
     return records
+
+def return_book(borrowing_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT copy_id
+        FROM borrowings
+        WHERE borrowing_id = ? AND status = 'Borrowed'
+    """, (borrowing_id,))
+
+    result = cursor.fetchone()
+
+    if not result:
+        conn.close()
+        return False
+
+    copy_id = result[0]
+
+    cursor.execute("""
+        UPDATE borrowings
+        SET status = 'Returned',
+            return_date = CURRENT_TIMESTAMP
+        WHERE borrowing_id = ?
+    """, (borrowing_id,))
+
+    cursor.execute("""
+        UPDATE book_copies
+        SET status = 'Available'
+        WHERE copy_id = ?
+    """, (copy_id,))
+
+    conn.commit()
+    conn.close()
+    return True
