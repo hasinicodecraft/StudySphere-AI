@@ -1,8 +1,13 @@
 
 import streamlit as st
 import textwrap
+
 from database import create_tables, get_connection
-from borrowing import borrow_book, get_student_borrowings, return_book
+from borrowing import (
+    borrow_book,
+    get_student_borrowings,
+    return_book
+)
 from recommendation import recommend_books, find_alternatives
 from auth import (
     create_users_table,
@@ -11,14 +16,29 @@ from auth import (
 )
 
 
+# ======================================
+# PAGE CONFIGURATION
+# ======================================
+
+st.set_page_config(
+    page_title="StudySphere AI",
+    page_icon="📘",
+    layout="wide",
+    initial_sidebar_state="collapsed"
+)
+
+
+# ======================================
+# DATABASE INITIALIZATION
+# ======================================
+
 def initialize_database():
-    # Create all existing database tables
+
     create_tables()
 
     conn = get_connection()
     cursor = conn.cursor()
 
-    # Add sample books only when the catalogue is empty
     book_count = cursor.execute(
         "SELECT COUNT(*) FROM books"
     ).fetchone()[0]
@@ -73,6 +93,7 @@ def initialize_database():
             book_id = cursor.lastrowid
 
             for _ in range(copies):
+
                 cursor.execute("""
                     INSERT INTO book_copies (book_id, status)
                     VALUES (?, 'Available')
@@ -82,27 +103,8 @@ def initialize_database():
     conn.close()
 
 
-# Initialize database when the app starts
 initialize_database()
 create_users_table()
-# ======================================
-# PAGE CONFIGURATION
-# ======================================
-
-st.set_page_config(
-    page_title="StudySphere AI",
-    page_icon="📘",
-    layout="wide",
-    initial_sidebar_state="collapsed"
-)
-
-
-# ======================================
-# DATABASE INITIALIZATION
-# ======================================
-
-create_tables()
-
 
 
 # ======================================
@@ -124,6 +126,7 @@ if "book_search_query" not in st.session_state:
 # ======================================
 
 def render_html(content):
+
     st.html(textwrap.dedent(content).strip())
 
 
@@ -307,8 +310,11 @@ def generate_study_plan(topics, days):
         index += count
 
         if daily_topics:
+
             task = "Understand concepts and study examples"
+
         else:
+
             daily_topics = ["Revision and practice"]
             task = "Revise previous topics and solve questions"
 
@@ -404,8 +410,6 @@ def show_authentication():
             key="authentication_page"
         )
 
-        # LOGIN
-
         if page == "Login":
 
             st.subheader("Sign in")
@@ -458,8 +462,6 @@ def show_authentication():
                     "Secure password reset functionality "
                     "will be added in the next development stage."
                 )
-
-        # REGISTRATION
 
         else:
 
@@ -564,8 +566,6 @@ def show_authentication():
 # ======================================
 
 def student_dashboard(user):
-
-    # TOP-RIGHT LOGOUT BUTTON
 
     left_space, logout_col = st.columns([8, 1])
 
@@ -704,8 +704,6 @@ def student_dashboard(user):
 
                 alternatives_dict = {}
 
-                # FIND ALTERNATIVES
-
                 for book in results:
 
                     if book["available"] == 0:
@@ -720,8 +718,6 @@ def student_dashboard(user):
                             alternatives_dict[alt["title"]] = alt
 
                 alternative_titles = set(alternatives_dict.keys())
-
-                # DISPLAY MATCHING BOOKS
 
                 for book in results:
 
@@ -754,8 +750,6 @@ def student_dashboard(user):
                         st.write(
                             f"Difficulty: {book['level']}"
                         )
-
-                        # BORROW BOOK BUTTON
 
                         if book["available"] > 0:
 
@@ -823,8 +817,6 @@ def student_dashboard(user):
                             st.warning(
                                 "This book is currently unavailable."
                             )
-
-                # ALTERNATIVE BOOKS
 
                 if alternatives_dict:
 
@@ -901,46 +893,64 @@ def student_dashboard(user):
                 len(returned_records)
             )
 
+            # CURRENTLY BORROWED BOOKS
+
             st.markdown("### 📖 Currently Borrowed Books")
 
-          if borrowed_records:
+            if borrowed_records:
 
-    for record in borrowed_records:
+                for record in borrowed_records:
 
-        borrowing_id = record[0]
-        title = record[1]
-        author = record[2]
-        borrow_date = record[3]
-        due_date = record[4]
+                    borrowing_id = record[0]
+                    title = record[1]
+                    author = record[2]
+                    borrow_date = record[3]
+                    due_date = record[4]
 
-        with st.container(border=True):
+                    with st.container(border=True):
 
-            st.markdown(f"#### 📘 {title}")
+                        st.markdown(f"#### 📘 {title}")
 
-            st.write("Author:", author)
-            st.write("Borrowed on:", borrow_date)
-            st.write("Due date:", due_date)
+                        st.write("Author:", author)
 
-            st.caption(f"Borrowing ID: {borrowing_id}")
+                        st.write("Borrowed on:", borrow_date)
 
-            if st.button(
-                "↩️ Return Book",
-                key=f"return_{borrowing_id}",
-                use_container_width=True
-            ):
+                        st.write("Due date:", due_date)
 
-                success = return_book(borrowing_id)
+                        st.caption(
+                            f"Borrowing ID: {borrowing_id}"
+                        )
 
-                if success:
-                    st.success(f"'{title}' returned successfully!")
-                    st.rerun()
-                else:
-                    st.error("Unable to return this book. Please try again.")
+                        if st.button(
+                            "↩️ Return Book",
+                            key=f"return_{borrowing_id}",
+                            use_container_width=True
+                        ):
+
+                            success = return_book(borrowing_id)
+
+                            if success:
+
+                                st.success(
+                                    f"'{title}' returned successfully!"
+                                )
+
+                                st.rerun()
+
+                            else:
+
+                                st.error(
+                                    "Unable to return this book. "
+                                    "Please try again."
+                                )
 
             else:
 
-                 st.info("You have no currently borrowed books.")
+                st.info(
+                    "You have no currently borrowed books."
+                )
 
+            # BORROWING HISTORY
 
             st.markdown("### 📚 Borrowing History")
 
@@ -950,7 +960,7 @@ def student_dashboard(user):
 
                     with st.container(border=True):
 
-                        st.markdown(f"#### {record[1]}")
+                        st.markdown(f"#### 📘 {record[1]}")
 
                         st.write("Author:", record[2])
 
@@ -965,6 +975,8 @@ def student_dashboard(user):
                 st.info(
                     "Your borrowing history will appear here."
                 )
+
+            # RESERVATIONS
 
             st.markdown("### ⏳ Reservations")
 
